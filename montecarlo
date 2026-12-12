@@ -1,0 +1,168 @@
+
+import numpy as np
+import matplotlib.pyplot as plt
+
+# --------------------------------------------------
+# 1. Parameters and theoretical probability
+# --------------------------------------------------
+
+eps = 0.1
+sample_sizes = [10**2, 10**3, 10**4, 12500, 15000]
+
+# Probability of two or more bit flips in a 7-bit block
+p_exact = 1 - (1-eps)**7 - 7*eps*(1-eps)**6
+
+# Probability of failure without coding (4 data bits)
+p_uncoded = 1 - (1-eps)**4
+
+print(f"Theoretical coded failure probability:   {p_exact:.6f}")
+print(f"Theoretical uncoded failure probability: {p_uncoded:.6f}")
+print()
+
+# --------------------------------------------------
+# 2. Encoding function
+# --------------------------------------------------
+
+def encode(data):
+    x1, x2, x3, x4 = data.T
+
+    return np.column_stack([
+        x1, x2, x3, x4,
+        x1 ^ x2 ^ x4,
+        x1 ^ x3 ^ x4,
+        x2 ^ x3 ^ x4
+    ])
+
+
+# --------------------------------------------------
+# 3. Monte Carlo simulation at epsilon = 0.1
+# --------------------------------------------------
+
+rng = np.random.default_rng(324)
+
+results = []
+
+print("Rounds | Estimated probability | Absolute error")
+print("-" * 53)
+
+for N in sample_sizes:
+
+    # Generate random 4-bit messages
+    data = rng.integers(0, 2, size=(N, 4))
+
+    # Encode each message into a 7-bit block
+    encoded = encode(data)
+
+    # Simulate independent bit flips
+    flips = rng.random((N, 7)) < eps
+
+    # Transmit through the noisy channel
+    received = encoded ^ flips
+
+    # Calculate Hamming distance
+    distances = np.count_nonzero(received != encoded, axis=1)
+
+    # A transmission fails if more than one bit is flipped
+    fails = distances > 1
+
+    p_est = np.mean(fails)
+    error = abs(p_est - p_exact)
+
+    results.append((N, p_est, error))
+
+    print(f"{N:6d} | {p_est:22.6f} | {error:.6f}")
+
+# Find the first tested sample size within 10^-3
+for N, estimate, error in results:
+    if error < 1e-3:
+        print(f"\nFirst tested sample size within 10^-3: {N}")
+        break
+
+
+# --------------------------------------------------
+# 4. Theoretical comparison: coded vs. uncoded
+# --------------------------------------------------
+
+eps_values = np.linspace(0, 1, 501)
+
+# Probability of failure with error-correcting code
+coded_failure = (
+    1 - (1-eps_values)**7
+    - 7*eps_values*(1-eps_values)**6
+)
+
+# Probability of failure without coding
+uncoded_failure = 1 - (1-eps_values)**4
+
+
+# --------------------------------------------------
+# 5. Convergence simulation
+# --------------------------------------------------
+
+N_max = 100_000
+rng_plot = np.random.default_rng(2026)
+
+data = rng_plot.integers(0, 2, size=(N_max, 4))
+encoded = encode(data)
+
+flips = rng_plot.random((N_max, 7)) < eps
+received = encoded ^ flips
+
+distances = np.count_nonzero(received != encoded, axis=1)
+fails = distances > 1
+
+# Cumulative probability estimates
+running_estimate = np.cumsum(fails) / np.arange(1, N_max + 1)
+
+# --------------------------------------------------
+# 6. Visualization
+# --------------------------------------------------
+
+fig, axes = plt.subplots(1, 2, figsize=(14, 5.5))
+
+# Left: Coded vs. uncoded transmission
+axes[0].plot(
+    eps_values, coded_failure,
+    label="With error-correcting code"
+)
+
+axes[0].plot(
+    eps_values, uncoded_failure,
+    label="Without coding"
+)
+
+axes[0].axvline(
+    0.5, linestyle="--", alpha=0.6,
+    label="Random channel (ε = 0.5)"
+)
+
+axes[0].set_title("Transmission Failure Probability")
+axes[0].set_xlabel("Bit-flip probability (ε)")
+axes[0].set_ylabel("Probability of failure")
+axes[0].set_xlim(0, 1)
+axes[0].set_ylim(0, 1)
+axes[0].grid(True, alpha=0.3)
+axes[0].legend()
+
+# Right: Monte Carlo convergence
+axes[1].plot(
+    np.arange(1, N_max + 1, 100),
+    running_estimate[::100],
+    label="Monte Carlo estimate"
+)
+
+axes[1].axhline(
+    p_exact, linestyle="--",
+    label=f"Theoretical probability = {p_exact:.6f}"
+)
+
+axes[1].set_title("Monte Carlo Convergence (ε = 0.1)")
+axes[1].set_xlabel("Number of simulation rounds")
+axes[1].set_ylabel("Estimated failure probability")
+axes[1].set_xlim(0, N_max)
+axes[1].grid(True, alpha=0.3)
+axes[1].legend()
+
+plt.tight_layout()
+plt.savefig("error_correction_analysis.png", dpi=300, bbox_inches="tight")
+plt.show()
